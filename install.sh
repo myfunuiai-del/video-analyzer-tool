@@ -1,25 +1,65 @@
 #!/bin/bash
-# install.sh - Setup dependencies and models for Video Analyzer Tool on Termux / Linux
+# install.sh - Setup dependencies, mandatory Rust Core, and models for Video Analyzer Tool
 
 set -e
 
-echo "=== [1/4] Installing Required Packages ==="
-if command -v pkg &> /dev/null; then
-    pkg update -y || true
-    pkg install -y python ffmpeg git jq curl
-elif command -v apt-get &> /dev/null; then
-    sudo apt-get update -y || true
-    sudo apt-get install -y python3 python3-pip ffmpeg git jq curl
+echo "=== Dependency Impact Matrix (What Breaks If Missing) ==="
+echo "  * rust (rustc + cargo) [MANDATORY] : Required to build/run 'srt-clean' (Rust Core)."
+echo "                                       Without it, fast subtitle cleaning will not work."
+echo "  * ffmpeg               [MANDATORY] : Without ffmpeg, video/audio extraction fails."
+echo "  * python + yt-dlp      [MANDATORY] : Without these, online video analysis fails."
+echo "  * git + curl + jq                  : Required for model & Rust Core syncing."
+echo "========================================================="
+
+PKGS="rust python ffmpeg git jq curl"
+echo ""
+echo "Required system packages: $PKGS"
+if [ "$1" != "-y" ] && [ "$1" != "--yes" ]; then
+    read -r -p "Install/verify these packages now? (y/N): " resp
+    case "$resp" in
+        [yY][eE][sS]|[yY]) ;;
+        *)
+            if ! command -v rustc >/dev/null 2>&1; then
+                echo "[ERROR] Rust is mandatory for this project. Aborting."
+                exit 1
+            fi
+            ;;
+    esac
 fi
 
-echo "=== [2/4] Installing Python Packages (yt-dlp) ==="
+echo "=== [1/5] Installing Required Packages ==="
+if command -v pkg &> /dev/null; then
+    pkg update -y || true
+    pkg install -y $PKGS
+elif command -v apt-get &> /dev/null; then
+    sudo apt-get update -y || true
+    sudo apt-get install -y rustc cargo python3 python3-pip ffmpeg git jq curl
+fi
+
+echo "=== [2/5] Syncing AntiGem Rust Core (srt-clean) ==="
+if ! command -v srt-clean >/dev/null 2>&1; then
+    CORE_DIR="$HOME/antigem-skills"
+    if [ ! -d "$CORE_DIR" ]; then
+        git clone https://github.com/myfunuiai-del/antigem-skills.git "$CORE_DIR" --depth 1
+    fi
+    if [ -f "$CORE_DIR/tools/Cargo.toml" ]; then
+        cargo build --release -p srt-clean --manifest-path "$CORE_DIR/tools/Cargo.toml"
+        BIN_DIR="${PREFIX:-/data/user/0/ai.antigem/files/usr}/bin"
+        mkdir -p "$BIN_DIR"
+        cp "$CORE_DIR/tools/target/release/srt-clean" "$BIN_DIR/srt-clean"
+        chmod +x "$BIN_DIR/srt-clean"
+    fi
+else
+    echo "[✓] srt-clean Rust binary is ready."
+fi
+
+echo "=== [3/5] Installing Python Packages (yt-dlp) ==="
 python3 -m pip install -U yt-dlp || pip install -U yt-dlp || true
 
-echo "=== [3/4] Preparing whisper.cpp & models directory ==="
+echo "=== [4/5] Preparing whisper.cpp & models directory ==="
 MODELS_DIR="$HOME/tools/whisper.cpp/models"
 mkdir -p "$MODELS_DIR"
 
-# 1. Download Base model (~148MB) - Used for language detection and lightweight usage
 BASE_MODEL="$MODELS_DIR/ggml-base.bin"
 if [ ! -f "$BASE_MODEL" ]; then
     echo "[*] Downloading Whisper Base Model (ggml-base.bin)..."
@@ -28,7 +68,6 @@ else
     echo "[✓] Whisper Base model already exists."
 fi
 
-# 2. Download Large v3 Turbo model (~574MB) - Recommended for English & Banglish
 TURBO_MODEL="$MODELS_DIR/ggml-large-v3-turbo-q5_0.bin"
 if [ ! -f "$TURBO_MODEL" ]; then
     echo "[*] Downloading Whisper Turbo Model (ggml-large-v3-turbo-q5_0.bin)..."
@@ -37,18 +76,15 @@ else
     echo "[✓] Whisper Turbo model already exists."
 fi
 
-# 3. Download Bengali fine-tuned medium model (~539MB) - Recommended for pure Bengali
 BN_MODEL="$MODELS_DIR/ggml-bn-medium-q5_0.bin"
 if [ ! -f "$BN_MODEL" ]; then
-    echo "[*] Checking Bengali Fine-Tuned Model (ggml-bn-medium-q5_0.bin)..."
-    # If file exists in local storage tools, copy it, else notify download
     if [ -f "/data/user/0/ai.antigem/files/home/tools/whisper.cpp/models/ggml-bn-medium-q5_0.bin" ]; then
         cp "/data/user/0/ai.antigem/files/home/tools/whisper.cpp/models/ggml-bn-medium-q5_0.bin" "$BN_MODEL"
         echo "[✓] Copied local Bengali model."
     fi
 fi
 
-echo "=== [4/4] Linking video-analyzer to PATH ==="
+echo "=== [5/5] Linking video-analyzer to PATH ==="
 chmod +x "$(dirname "$0")/video_analyzer.py"
 
 if [ -d "/data/user/0/ai.antigem/files/usr/bin" ]; then
